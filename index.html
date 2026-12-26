@@ -16,9 +16,18 @@ main{padding:12px 14px calc(30px + env(safe-area-inset-bottom));max-width:640px;
 input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;width:100%}
 button{background:var(--green);color:var(--bg);font-weight:600;border:0}
 .row{display:flex;gap:8px;margin:8px 0}.row button{width:auto}
-article{background:var(--card);border-left:4px solid var(--green);padding:10px 12px;margin:10px 0;border-radius:6px}
-article.fav{border-color:var(--flag)}
-h2{font-size:1.05rem;margin:0}a{color:var(--green)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:10px 0;overflow:hidden}
+summary{cursor:pointer}
+.card summary{display:flex;gap:12px;align-items:center;padding:12px;list-style:none}
+.card summary::-webkit-details-marker{display:none}
+.time{flex:0 0 54px;height:54px;border-radius:50%;background:var(--green);color:var(--bg);display:grid;place-content:center;text-align:center;font-weight:700;font-size:1.15rem;line-height:1}
+.time small{font-size:.65rem;font-weight:400}
+.card h2{font-size:1.05rem;margin:0}.meta{font-size:.85rem;opacity:.75}
+.played .time{background:transparent;color:var(--green);border:3px solid var(--green)}
+.body{padding:0 12px 12px;border-top:1px solid var(--line)}
+.body button{flex:1;background:transparent;color:var(--green);border:2px solid var(--green)}
+.body button.on{background:var(--green);color:var(--bg)}
+a{color:var(--green)}
 label{font-size:.9rem;display:block;margin-top:6px}
 #status{font-weight:600}
 </style>
@@ -28,7 +37,7 @@ label{font-size:.9rem;display:block;margin-top:6px}
 <main>
 <div class="row"><input id="q" placeholder="Adresse, oder auf die Karte tippen"><button id="find">Suchen</button></div>
 <label>Maximale Fahrzeit: <b id="mv">30</b> Minuten<input id="max" type="range" min="10" max="90" step="5" value="30"></label>
-<label><input id="onlyFav" type="checkbox" style="width:auto"> Nur gemerkte Plätze</label>
+<select id="filter" aria-label="Plätze filtern"><option value="">Alle Plätze</option><option value="open">Noch nicht gespielt</option><option value="played">Schon gespielt</option><option value="fav">Gemerkte</option></select>
 <p id="status">Golfplätze werden geladen …</p>
 <div id="list"></div>
 <details><summary>API-Schlüssel für Fahrzeiten</summary>
@@ -59,29 +68,38 @@ const layer=L.layerGroup().addTo(map);
 
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 
+const open=new Set();
 function render(){
   layer.clearLayers();$('list').replaceChildren();
-  const max=+$('max').value;$('mv').textContent=max;
+  const max=+$('max').value,f=$('filter').value;$('mv').textContent=max;
   const timed=Object.keys(times).length>0;
-  const shown=courses.filter(c=>(!timed||times[c.id]<=max)&&(!$('onlyFav').checked||data[c.id]?.fav))
+  const shown=courses.filter(c=>{const d=data[c.id]||{};
+      return(!timed||times[c.id]<=max)&&(!f||(f==='fav'?d.fav:f==='played'?d.played:!d.played))})
     .sort((a,b)=>timed?times[a.id]-times[b.id]:a.name.localeCompare(b.name));
   $('status').textContent=shown.length+' Plätze'+(timed?' in '+max+' Minuten':'. Setze deine Unterkunft für Fahrzeiten.');
   for(const c of shown){
     const d=data[c.id]||{};
     const set=(k,v)=>{data[c.id]={...data[c.id],[k]:v};save('data',data)};
-    const card=el('article',{className:d.fav?'fav':''},el('h2',{textContent:c.name}));
-    if(timed)card.append(el('div',{textContent:Math.round(times[c.id])+' Min. Fahrt'}));
+    const h=d.holes??c.holes;
+    const meta=[h?h+' Loch':'Löcher unbekannt',d.price,d.played?'✓ gespielt':''].filter(Boolean).join(', ');
+    const badge=el('div',{className:'time'},timed?String(Math.round(times[c.id])):'⛳');
+    if(timed)badge.append(el('small',{textContent:'Min.'}));
+    const card=el('details',{className:'card'+(d.played?' played':''),open:open.has(c.id)},
+      el('summary',{},badge,el('div',{},el('h2',{textContent:(d.fav?'★ ':'')+c.name}),el('div',{className:'meta',textContent:meta}))));
+    card.ontoggle=()=>card.open?open.add(c.id):open.delete(c.id);
+    const toggle=(k,on,off)=>{const b=el('button',{textContent:d[k]?on:off,className:d[k]?'on':''});b.onclick=()=>{set(k,!d[k]);render()};return b};
     const web=/^https?:\/\//.test(c.web)?c.web:'https://www.google.com/search?q='+encodeURIComponent(c.name+' golf green fee');
-    card.append(el('a',{href:web,target:'_blank',rel:'noopener',textContent:c.web?'Webseite':'Im Web suchen'}));
     const holes=el('select',{},...['','9','18','27','36'].map(v=>el('option',{value:v,textContent:v?v+' Loch':'unbekannt'})));
-    holes.value=d.holes??c.holes;holes.onchange=()=>set('holes',holes.value);
-    const price=el('input',{value:d.price||'',placeholder:'z.B. 85 € im März'});price.oninput=()=>set('price',price.value);
-    const note=el('textarea',{value:d.note||'',rows:2});note.oninput=()=>set('note',note.value);
-    const fav=el('button',{textContent:d.fav?'Gemerkt ★':'Merken ☆'});fav.onclick=()=>{set('fav',!d.fav);render()};
-    card.append(el('label',{},'Löcher',holes),el('label',{},'Greenfee',price),el('label',{},'Notiz',note),el('div',{className:'row'},fav));
+    holes.value=h;holes.onchange=()=>{set('holes',holes.value);render()};
+    const price=el('input',{value:d.price||'',placeholder:'z.B. 85 € im März'});price.oninput=()=>set('price',price.value);price.onchange=render;
+    const note=el('textarea',{value:d.note||'',rows:3});note.oninput=()=>set('note',note.value);
+    card.append(el('div',{className:'body'},
+      el('div',{className:'row'},toggle('played','✓ Gespielt','Noch nicht gespielt'),toggle('fav','★ Gemerkt','☆ Merken')),
+      el('a',{href:web,target:'_blank',rel:'noopener',textContent:c.web?'Webseite öffnen':'Im Web suchen'}),
+      el('label',{},'Löcher',holes),el('label',{},'Greenfee',price),el('label',{},'Notiz',note)));
     $('list').append(card);
-    L.circleMarker([c.lat,c.lon],{radius:8,color:d.fav?'#d7263d':'#17694a',fillOpacity:.8}).bindTooltip(el('span',{textContent:c.name}))
-      .on('click',()=>card.scrollIntoView({behavior:'smooth',block:'end'})).addTo(layer);
+    L.circleMarker([c.lat,c.lon],{radius:8,color:d.fav?'#d7263d':'#17694a',fillOpacity:d.played?.15:.85}).bindTooltip(el('span',{textContent:c.name}))
+      .on('click',()=>{card.open=true;card.scrollIntoView({behavior:'smooth',block:'end'})}).addTo(layer);
   }
 }
 
@@ -115,7 +133,7 @@ $('find').onclick=async()=>{
     map.setView([r[0].lat,r[0].lon],11);setHome(+r[0].lat,+r[0].lon);
   }catch(e){$('status').textContent='Suche nicht erreichbar. Tippe auf die Karte.'}
 };
-$('max').oninput=render;$('onlyFav').onchange=render;
+$('max').oninput=render;$('filter').onchange=render;
 $('saveKey').onclick=()=>{
   const k=$('key').value.trim();save('key',k);
   $('keyMsg').textContent=k&&load('key','')===k?'Schlüssel gespeichert.'+(home?'':' Tippe jetzt auf die Karte.'):'Nicht gespeichert. Feld leer oder Browser blockiert das Speichern (privates Fenster?).';

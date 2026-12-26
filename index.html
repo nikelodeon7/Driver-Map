@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Golfkarte Málaga</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--bg:#f3f7f4;--card:#fff;--ink:#12251c;--green:#17694a;--flag:#d7263d;--line:#cfddd4;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c16;--card:#172920;--ink:#e8f1eb;--green:#5fc79a;--flag:#ff6b7d;--line:#2d4438;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+#map{height:48vh;position:sticky;top:0;z-index:2}
+main{padding:12px 14px calc(30px + env(safe-area-inset-bottom));max-width:640px;margin:auto}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px;width:100%}
+button{background:var(--green);color:var(--bg);font-weight:600;border:0}
+.row{display:flex;gap:8px;margin:8px 0}.row button{width:auto}
+article{background:var(--card);border-left:4px solid var(--green);padding:10px 12px;margin:10px 0;border-radius:6px}
+article.fav{border-color:var(--flag)}
+h2{font-size:1.05rem;margin:0}a{color:var(--green)}
+label{font-size:.9rem;display:block;margin-top:6px}
+#status{font-weight:600}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<main>
+<div class="row"><input id="q" placeholder="Adresse, oder auf die Karte tippen"><button id="find">Suchen</button></div>
+<label>Maximale Fahrzeit: <b id="mv">30</b> Minuten<input id="max" type="range" min="10" max="90" step="5" value="30"></label>
+<label><input id="onlyFav" type="checkbox" style="width:auto"> Nur gemerkte Plätze</label>
+<p id="status">Golfplätze werden geladen …</p>
+<div id="list"></div>
+<details><summary>API-Schlüssel für Fahrzeiten</summary>
+<p>Gratis-Konto auf <a href="https://openrouteservice.org" target="_blank">openrouteservice.org</a>, Schlüssel hier einfügen. Er bleibt nur auf diesem Gerät.</p>
+<div class="row"><input id="key" type="password"><button id="saveKey">Speichern</button></div><p id="keyMsg" role="status"></p></details>
+</main>
+<script>
+window.onerror=m=>{document.getElementById('status').textContent='Fehler: '+m};
+if(!window.L)document.getElementById('status').textContent='Karte nicht geladen: Datei in Safari oder Chrome öffnen, Internet und Werbeblocker prüfen.';
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){$('status').textContent='Speichern auf diesem Gerät nicht möglich.'}};
+let courses=[],home=load('home',null),data=load('data',{}),homeMarker,times={};
+$('key').value=load('key','');
+$('saveKey').onclick=()=>{
+  const k=$('key').value.trim();
+  if(!k){$('saveKey').textContent='Schlüssel fehlt';return}
+  save('key',k);
+  $('saveKey').textContent=load('key','')===k?'Gespeichert ✓':'Browser blockiert Speichern';
+  if(window.L)calc();
+};
+if(!window.L)$('status').textContent='Karte konnte nicht geladen werden. Datei in Safari oder Chrome öffnen.';
+const map=L.map('map').setView([36.65,-4.6],9);
+const local=location.protocol==='file:';
+L.tileLayer(local?'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}':'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {attribution:local?'Karte © Esri':'© OpenStreetMap',maxZoom:19}).addTo(map);
+const layer=L.layerGroup().addTo(map);
+
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+
+function render(){
+  layer.clearLayers();$('list').replaceChildren();
+  const max=+$('max').value;$('mv').textContent=max;
+  const timed=Object.keys(times).length>0;
+  const shown=courses.filter(c=>(!timed||times[c.id]<=max)&&(!$('onlyFav').checked||data[c.id]?.fav))
+    .sort((a,b)=>timed?times[a.id]-times[b.id]:a.name.localeCompare(b.name));
+  $('status').textContent=shown.length+' Plätze'+(timed?' in '+max+' Minuten':'. Setze deine Unterkunft für Fahrzeiten.');
+  for(const c of shown){
+    const d=data[c.id]||{};
+    const set=(k,v)=>{data[c.id]={...data[c.id],[k]:v};save('data',data)};
+    const card=el('article',{className:d.fav?'fav':''},el('h2',{textContent:c.name}));
+    if(timed)card.append(el('div',{textContent:Math.round(times[c.id])+' Min. Fahrt'}));
+    const web=/^https?:\/\//.test(c.web)?c.web:'https://www.google.com/search?q='+encodeURIComponent(c.name+' golf green fee');
+    card.append(el('a',{href:web,target:'_blank',rel:'noopener',textContent:c.web?'Webseite':'Im Web suchen'}));
+    const holes=el('select',{},...['','9','18','27','36'].map(v=>el('option',{value:v,textContent:v?v+' Loch':'unbekannt'})));
+    holes.value=d.holes??c.holes;holes.onchange=()=>set('holes',holes.value);
+    const price=el('input',{value:d.price||'',placeholder:'z.B. 85 € im März'});price.oninput=()=>set('price',price.value);
+    const note=el('textarea',{value:d.note||'',rows:2});note.oninput=()=>set('note',note.value);
+    const fav=el('button',{textContent:d.fav?'Gemerkt ★':'Merken ☆'});fav.onclick=()=>{set('fav',!d.fav);render()};
+    card.append(el('label',{},'Löcher',holes),el('label',{},'Greenfee',price),el('label',{},'Notiz',note),el('div',{className:'row'},fav));
+    $('list').append(card);
+    L.circleMarker([c.lat,c.lon],{radius:8,color:d.fav?'#d7263d':'#17694a',fillOpacity:.8}).bindTooltip(el('span',{textContent:c.name}))
+      .on('click',()=>card.scrollIntoView({behavior:'smooth',block:'end'})).addTo(layer);
+  }
+}
+
+async function calc(){
+  times={};render();
+  const key=load('key','');
+  if(!home||!courses.length)return;
+  if(!key){$('status').textContent='Für Fahrzeiten unten den API-Schlüssel eintragen.';return}
+  $('status').textContent='Fahrzeiten werden berechnet …';
+  try{
+    const r=await fetch('https://api.openrouteservice.org/v2/matrix/driving-car',{method:'POST',
+      headers:{Authorization:key,'Content-Type':'application/json'},
+      body:JSON.stringify({locations:[home,...courses.map(c=>[c.lon,c.lat])],sources:[0],metrics:['duration']})});
+    if(!r.ok)throw Error(r.status);
+    const s=(await r.json()).durations[0];
+    courses.forEach((c,i)=>{times[c.id]=s[i+1]==null?Infinity:s[i+1]/60});
+    render();
+  }catch(e){$('status').textContent='Fahrzeiten nicht geladen ('+e.message+'). Schlüssel und Internet prüfen.'}
+}
+
+function setHome(lat,lon){
+  home=[lon,lat];save('home',home);
+  homeMarker?.remove();homeMarker=L.marker([lat,lon]).bindTooltip('Unterkunft').addTo(map);
+  calc();
+}
+map.on('click',e=>setHome(e.latlng.lat,e.latlng.lng));
+$('find').onclick=async()=>{
+  try{
+    const r=await (await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=es&q='+encodeURIComponent($('q').value))).json();
+    if(!r.length){$('status').textContent='Adresse nicht gefunden. Tippe stattdessen auf die Karte.';return}
+    map.setView([r[0].lat,r[0].lon],11);setHome(+r[0].lat,+r[0].lon);
+  }catch(e){$('status').textContent='Suche nicht erreichbar. Tippe auf die Karte.'}
+};
+$('max').oninput=render;$('onlyFav').onchange=render;
+$('saveKey').onclick=()=>{
+  const k=$('key').value.trim();save('key',k);
+  $('keyMsg').textContent=k&&load('key','')===k?'Schlüssel gespeichert.'+(home?'':' Tippe jetzt auf die Karte.'):'Nicht gespeichert. Feld leer oder Browser blockiert das Speichern (privates Fenster?).';
+  calc();
+};
+
+(async()=>{
+  courses=load('courses',[]);
+  if(!courses.length)try{
+    const query='[out:json][timeout:60];nwr["leisure"="golf_course"]["name"](36.2,-5.6,37.4,-3.5);out center tags;';
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:query})});
+    if(!r.ok)throw Error(r.status);
+    courses=(await r.json()).elements.map(e=>({id:e.type+e.id,name:e.tags.name,lat:e.lat??e.center.lat,lon:e.lon??e.center.lon,
+      web:e.tags.website||e.tags['contact:website']||'',holes:['9','18','27','36'].includes(e.tags.holes)?e.tags.holes:''}));
+    save('courses',courses);
+  }catch(e){$('status').textContent='Golfplätze nicht geladen. Seite in einer Minute neu laden.';return}
+  render();
+  if(home)setHome(home[1],home[0]);
+})();
+</script>
+</body>
+</html>

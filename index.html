@@ -37,7 +37,8 @@ label{font-size:.9rem;display:block;margin-top:6px}
 <div id="map"></div>
 <main>
 <div class="row"><input id="q" placeholder="Adresse, oder auf die Karte tippen"><button id="find">Suchen</button></div>
-<label>Maximale Fahrzeit: <b id="mv">30</b> Minuten<input id="max" type="range" min="10" max="90" step="5" value="30"></label>
+<label>Maximale Fahrzeit: <b id="mv">30 Minuten</b><input id="max" type="range" min="10" max="90" step="5" value="30"></label>
+<input id="name" type="search" placeholder="Golfplatz suchen" style="margin:8px 0">
 <select id="filter" aria-label="Plätze filtern"><option value="">Alle Plätze</option><option value="open">Noch nicht gespielt</option><option value="played">Schon gespielt</option><option value="fav">Gemerkte</option><option value="hidden">Gelöschte</option></select>
 <p id="status">Golfplätze werden geladen …</p>
 <div id="list"></div>
@@ -70,21 +71,25 @@ const layer=L.layerGroup().addTo(map);
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 
 const open=new Set();
+const holeText=v=>v==='9p3'?'9 Loch Par 3':v?v+' Loch':'unbekannt';
+const norm=t=>t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 function render(){
   layer.clearLayers();$('list').replaceChildren();
-  const max=+$('max').value,f=$('filter').value;$('mv').textContent=max;
+  const max=+$('max').value,f=$('filter').value,q=norm($('name').value.trim()),all=max>=90;
+  $('mv').textContent=all?'alle Plätze bis 200 km Luftlinie':max+' Minuten';
+  const near=c=>all?!home||map.distance([home[1],home[0]],[c.lat,c.lon])<=200000:!timed||times[c.id]<=max;
   const timed=Object.keys(times).length>0;
   const shown=courses.filter(c=>{const d=data[c.id]||{};
       if(f==='hidden')return d.hidden;
-      return !d.hidden&&(!timed||times[c.id]<=max)&&(!f||(f==='fav'?d.fav:f==='played'?d.played:!d.played))})
+      return !d.hidden&&(q?norm(c.name).includes(q):near(c))&&(!f||(f==='fav'?d.fav:f==='played'?d.played:!d.played))})
     .sort((a,b)=>timed?times[a.id]-times[b.id]:a.name.localeCompare(b.name));
-  $('status').textContent=shown.length+' Plätze'+(timed?' in '+max+' Minuten':'. Setze deine Unterkunft für Fahrzeiten.');
+  $('status').textContent=shown.length+' Plätze'+(q?' zur Suche':!home?'. Setze deine Unterkunft für Fahrzeiten.':all?' bis 200 km':timed?' in '+max+' Minuten':'');
   for(const c of shown){
     const d=data[c.id]||{};
     const set=(k,v)=>{data[c.id]={...data[c.id],[k]:v};save('data',data)};
     const h=d.holes??c.holes;
-    const meta=[h?h+' Loch':'Löcher unbekannt',d.price,d.played?'✓ gespielt':''].filter(Boolean).join(', ');
-    const badge=el('div',{className:'time'},timed?String(Math.round(times[c.id])):'⛳');
+    const meta=[h?holeText(h):'Löcher unbekannt',d.price,d.played?'✓ gespielt':''].filter(Boolean).join(', ');
+    const badge=el('div',{className:'time'},timed?(isFinite(times[c.id])?String(Math.round(times[c.id])):'–'):'⛳');
     if(timed)badge.append(el('small',{textContent:'Min.'}));
     const card=el('details',{className:'card'+(d.played?' played':''),open:open.has(c.id)},
       el('summary',{},badge,el('div',{},el('h2',{textContent:(d.fav?'★ ':'')+c.name}),el('div',{className:'meta',textContent:meta}))));
@@ -96,7 +101,7 @@ function render(){
     card.ontoggle=()=>card.open?open.add(c.id):open.delete(c.id);
     const toggle=(k,on,off)=>{const b=el('button',{textContent:d[k]?on:off,className:d[k]?'on':''});b.onclick=()=>{set(k,!d[k]);render()};return b};
     const web=/^https?:\/\//.test(c.web)?c.web:'https://www.google.com/search?q='+encodeURIComponent(c.name+' golf green fee');
-    const holes=el('select',{},...['','9','18','27','36'].map(v=>el('option',{value:v,textContent:v?v+' Loch':'unbekannt'})));
+    const holes=el('select',{},...['','9','9p3','18','27','36'].map(v=>el('option',{value:v,textContent:holeText(v)})));
     holes.value=h;holes.onchange=()=>{set('holes',holes.value);render()};
     const price=el('input',{value:d.price||'',placeholder:'z.B. 85 € im März'});price.oninput=()=>set('price',price.value);price.onchange=render;
     const note=el('textarea',{value:d.note||'',rows:3});note.oninput=()=>set('note',note.value);
@@ -140,7 +145,7 @@ $('find').onclick=async()=>{
     map.setView([r[0].lat,r[0].lon],11);setHome(+r[0].lat,+r[0].lon);
   }catch(e){$('status').textContent='Suche nicht erreichbar. Tippe auf die Karte.'}
 };
-$('max').oninput=render;$('filter').onchange=render;
+$('max').oninput=render;$('filter').onchange=render;$('name').oninput=render;
 $('saveKey').onclick=()=>{
   const k=$('key').value.trim();save('key',k);
   $('keyMsg').textContent=k&&load('key','')===k?'Schlüssel gespeichert.'+(home?'':' Tippe jetzt auf die Karte.'):'Nicht gespeichert. Feld leer oder Browser blockiert das Speichern (privates Fenster?).';
@@ -148,14 +153,14 @@ $('saveKey').onclick=()=>{
 };
 
 (async()=>{
-  courses=load('courses',[]);
+  courses=load('courses2',[]);
   if(!courses.length)try{
-    const query='[out:json][timeout:60];nwr["leisure"="golf_course"]["name"](36.2,-5.6,37.4,-3.5);out center tags;';
+    const query='[out:json][timeout:60];nwr["leisure"="golf_course"]["name"](36.0,-7.5,38.7,-1.6);out center tags;';
     const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:query})});
     if(!r.ok)throw Error(r.status);
     courses=(await r.json()).elements.map(e=>({id:e.type+e.id,name:e.tags.name,lat:e.lat??e.center.lat,lon:e.lon??e.center.lon,
       web:e.tags.website||e.tags['contact:website']||'',holes:['9','18','27','36'].includes(e.tags.holes)?e.tags.holes:''}));
-    save('courses',courses);
+    save('courses2',courses);
   }catch(e){$('status').textContent='Golfplätze nicht geladen. Seite in einer Minute neu laden.';return}
   render();
   if(home)setHome(home[1],home[0]);

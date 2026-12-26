@@ -32,7 +32,7 @@ label{font-size:.9rem;display:block;margin-top:6px}
 <p id="status">Golfplätze werden geladen …</p>
 <div id="list"></div>
 <details><summary>API-Schlüssel für Fahrzeiten</summary>
-<p>Gratis-Konto auf <a href="https://openrouteservice.org" target="_blank">openrouteservice.org</a>, Schlüssel hier einfügen. Er bleibt nur auf diesem Gerät.</p>
+<p>Gratis-Konto auf <a href="https://account.heigit.org" target="_blank">account.heigit.org</a>, Schlüssel hier einfügen. Er bleibt nur auf diesem Gerät.</p>
 <div class="row"><input id="key" type="password"><button id="saveKey">Speichern</button></div><p id="keyMsg" role="status"></p></details>
 </main>
 <script>
@@ -92,7 +92,7 @@ async function calc(){
   if(!key){$('status').textContent='Für Fahrzeiten unten den API-Schlüssel eintragen.';return}
   $('status').textContent='Fahrzeiten werden berechnet …';
   try{
-    const r=await fetch('https://api.openrouteservice.org/v2/matrix/driving-car',{method:'POST',
+    const r=await fetch('https://api.heigit.org/openrouteservice/v2/matrix/driving-car',{method:'POST',
       headers:{Authorization:key,'Content-Type':'application/json'},
       body:JSON.stringify({locations:[home,...courses.map(c=>[c.lon,c.lat])],sources:[0],metrics:['duration']})});
     if(!r.ok)throw Error(r.status);

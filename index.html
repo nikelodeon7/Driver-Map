@@ -28,6 +28,7 @@ summary{cursor:pointer}
 .body button{flex:1;background:transparent;color:var(--green);border:2px solid var(--green)}
 .body button.on{background:var(--green);color:var(--bg)}
 a{color:var(--green)}
+button.link{width:auto;background:none;border:0;padding:6px 14px 2px 0;color:var(--green);font-size:.85rem;text-decoration:underline}
 label{font-size:.9rem;display:block;margin-top:6px}
 #status{font-weight:600}
 </style>
@@ -37,7 +38,7 @@ label{font-size:.9rem;display:block;margin-top:6px}
 <main>
 <div class="row"><input id="q" placeholder="Adresse, oder auf die Karte tippen"><button id="find">Suchen</button></div>
 <label>Maximale Fahrzeit: <b id="mv">30</b> Minuten<input id="max" type="range" min="10" max="90" step="5" value="30"></label>
-<select id="filter" aria-label="Plätze filtern"><option value="">Alle Plätze</option><option value="open">Noch nicht gespielt</option><option value="played">Schon gespielt</option><option value="fav">Gemerkte</option></select>
+<select id="filter" aria-label="Plätze filtern"><option value="">Alle Plätze</option><option value="open">Noch nicht gespielt</option><option value="played">Schon gespielt</option><option value="fav">Gemerkte</option><option value="hidden">Gelöschte</option></select>
 <p id="status">Golfplätze werden geladen …</p>
 <div id="list"></div>
 <details><summary>API-Schlüssel für Fahrzeiten</summary>
@@ -74,7 +75,8 @@ function render(){
   const max=+$('max').value,f=$('filter').value;$('mv').textContent=max;
   const timed=Object.keys(times).length>0;
   const shown=courses.filter(c=>{const d=data[c.id]||{};
-      return(!timed||times[c.id]<=max)&&(!f||(f==='fav'?d.fav:f==='played'?d.played:!d.played))})
+      if(f==='hidden')return d.hidden;
+      return !d.hidden&&(!timed||times[c.id]<=max)&&(!f||(f==='fav'?d.fav:f==='played'?d.played:!d.played))})
     .sort((a,b)=>timed?times[a.id]-times[b.id]:a.name.localeCompare(b.name));
   $('status').textContent=shown.length+' Plätze'+(timed?' in '+max+' Minuten':'. Setze deine Unterkunft für Fahrzeiten.');
   for(const c of shown){
@@ -86,6 +88,11 @@ function render(){
     if(timed)badge.append(el('small',{textContent:'Min.'}));
     const card=el('details',{className:'card'+(d.played?' played':''),open:open.has(c.id)},
       el('summary',{},badge,el('div',{},el('h2',{textContent:(d.fav?'★ ':'')+c.name}),el('div',{className:'meta',textContent:meta}))));
+    const link=(text,fn)=>{const b=el('button',{type:'button',className:'link',textContent:text});b.onclick=e=>{e.preventDefault();e.stopPropagation();fn()};return b};
+    let marker;
+    card.querySelector('h2').after(el('div',{},
+      link('Auf Karte zeigen',()=>{map.setView([c.lat,c.lon],14);marker.openTooltip();$('map').scrollIntoView({behavior:'smooth'})}),
+      link(d.hidden?'Wiederherstellen':'Löschen',()=>{set('hidden',!d.hidden);render()})));
     card.ontoggle=()=>card.open?open.add(c.id):open.delete(c.id);
     const toggle=(k,on,off)=>{const b=el('button',{textContent:d[k]?on:off,className:d[k]?'on':''});b.onclick=()=>{set(k,!d[k]);render()};return b};
     const web=/^https?:\/\//.test(c.web)?c.web:'https://www.google.com/search?q='+encodeURIComponent(c.name+' golf green fee');
@@ -98,7 +105,7 @@ function render(){
       el('a',{href:web,target:'_blank',rel:'noopener',textContent:c.web?'Webseite öffnen':'Im Web suchen'}),
       el('label',{},'Löcher',holes),el('label',{},'Greenfee',price),el('label',{},'Notiz',note)));
     $('list').append(card);
-    L.circleMarker([c.lat,c.lon],{radius:8,color:d.fav?'#d7263d':'#17694a',fillOpacity:d.played?.15:.85}).bindTooltip(el('span',{textContent:c.name}))
+    marker=L.circleMarker([c.lat,c.lon],{bubblingMouseEvents:false,radius:8,color:d.fav?'#d7263d':'#17694a',fillOpacity:d.played?.15:.85}).bindTooltip(el('span',{textContent:c.name}))
       .on('click',()=>{card.open=true;card.scrollIntoView({behavior:'smooth',block:'end'})}).addTo(layer);
   }
 }

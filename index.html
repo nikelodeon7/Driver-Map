@@ -42,6 +42,7 @@ label{font-size:.9rem;display:block;margin-top:6px}
 <select id="filter" aria-label="Plätze filtern"><option value="">Alle Plätze</option><option value="open">Noch nicht gespielt</option><option value="played">Schon gespielt</option><option value="fav">Gemerkte</option><option value="hidden">Gelöschte</option></select>
 <div class="row"><input id="pmin" type="number" inputmode="numeric" placeholder="Preis ab €"><input id="pmax" type="number" inputmode="numeric" placeholder="bis €"><button id="pall">Alle Preise</button></div>
 <div class="row"><button id="add">+ Platz hinzufügen</button></div>
+<p id="sync" class="meta"></p>
 <p id="status">Golfplätze werden geladen …</p>
 <div id="list"></div>
 <details><summary>API-Schlüssel für Fahrzeiten</summary>
@@ -73,6 +74,33 @@ const layer=L.layerGroup().addTo(map);
 function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
 
 const open=new Set();
+const DB='https://yvqjprhxbuioqpjkrauj.supabase.co/rest/v1/plaetze',DBKEY='sb_publishable_OTEY7qzuvdEeqZzftgVaow_rft1ybmm';
+let dirty=load('dirty',[]),timer;
+function push(id){if(!dirty.includes(id))dirty.push(id);save('dirty',dirty);clearTimeout(timer);timer=setTimeout(flush,800)}
+async function flush(){
+  const ids=dirty.filter(id=>data[id]);if(!ids.length)return;
+  const rows=ids.map(id=>({id,daten:data[id]})),sent=JSON.stringify(rows);
+  try{const r=await fetch(DB,{method:'POST',keepalive:sent.length<60000,headers:{apikey:DBKEY,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates'},body:sent});
+    if(!r.ok)throw Error(r.status);
+    dirty=dirty.filter(id=>!ids.includes(id)||JSON.stringify(data[id])!==JSON.stringify(rows.find(x=>x.id===id).daten));save('dirty',dirty);$('sync').textContent='Gemeinsam gespeichert ✓';
+  }catch(e){$('sync').textContent='Nicht online gespeichert ('+e.message+'). Wird später erneut versucht.'}
+}
+async function pull(){
+  try{const r=await fetch(DB+'?select=id,daten',{headers:{apikey:DBKEY}});
+    if(!r.ok)throw Error(r.status);
+    const remote=Object.fromEntries((await r.json()).map(x=>[x.id,x.daten]));
+    for(const c of load('own',[]))if(!data[c.id]?.own)data[c.id]={...data[c.id],own:{name:c.name,lat:c.lat,lon:c.lon}};
+    for(const id in data)if(!remote[id]&&!dirty.includes(id))dirty.push(id);
+    for(const id in remote)data[id]=dirty.includes(id)?{...remote[id],...data[id]}:{...data[id],...remote[id]};
+    save('data',data);
+    let added=false;
+    for(const id in data){const o=data[id].own;if(o&&!courses.some(c=>c.id===id)){courses.push({id,name:String(o.name),lat:+o.lat,lon:+o.lon,web:'',holes:''});added=true}}
+    $('sync').textContent='Mit Datenbank verbunden ✓';
+    await flush();
+    if(added&&home)calc();else if(!/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))render();
+  }catch(e){$('sync').textContent='Datenbank nicht erreichbar ('+e.message+').'}
+}
+document.addEventListener('visibilitychange',()=>document.hidden?flush():pull());
 // Greenfees 18 Loch laut 1golf.eu, abgerufen Dezember 2026
 const PRICES={'torrequebrada':'91-142','guadalhorce':'125','anoreta':'103','alhaurin golf':'80-100','mijas golf':'55-120','baviera':'74-97','aloha':'110-160','santana':'135','cerrado del aguila':'65','paraiso':'150','real club de golf sotogrande':'385-420','atalaya':'110-175','marbella club golf':'105'};
 const priceOf=c=>{const own=data[c.id]?.price;if(own)return own;const k=Object.keys(PRICES).find(k=>norm(c.name).includes(k));return k?PRICES[k]+' € (1golf.eu)':''};
@@ -83,7 +111,7 @@ let area,areaNo=0,adding=false;
 async function drawArea(){
   const no=++areaNo,max=+$('max').value;area?.remove();
   if(!home)return;
-  const style={color:'#8e00c2',weight:2,fill:false,interactive:false};
+  const style={color:'#0057ff',weight:3,fill:false,interactive:false};
   if(max>=90){area=L.circle([home[1],home[0]],{radius:200000,...style}).addTo(map);return}
   const key=load('key','');if(!key||max>60)return;
   try{const r=await fetch('https://api.heigit.org/openrouteservice/v2/isochrones/driving-car',{method:'POST',headers:{Authorization:key,'Content-Type':'application/json'},body:JSON.stringify({locations:[home],range:[max*60]})});
@@ -105,7 +133,7 @@ function render(){
   $('status').textContent=shown.length+' Plätze'+(q?' zur Suche':!home?'. Setze deine Unterkunft für Fahrzeiten.':all?' bis 200 km':timed?' in '+max+' Minuten':'');
   for(const c of shown){
     const d=data[c.id]||{};
-    const set=(k,v)=>{data[c.id]={...data[c.id],[k]:v};save('data',data)};
+    const set=(k,v)=>{data[c.id]={...data[c.id],[k]:v};save('data',data);push(c.id)};
     const h=d.holes??c.holes;
     const meta=[h?holeText(h):'Löcher unbekannt',priceOf(c),d.played?'✓ gespielt':''].filter(Boolean).join(', ');
     const badge=el('div',{className:'time'},timed?(isFinite(times[c.id])?String(Math.round(times[c.id])):'–'):'⛳');
@@ -167,7 +195,7 @@ map.on('click',e=>{
   adding=false;$('add').textContent='+ Platz hinzufügen';
   const name=prompt('Name des Golfplatzes')?.trim();if(!name)return;
   const c={id:'own'+Date.now(),name,lat:e.latlng.lat,lon:e.latlng.lng,web:'',holes:''};
-  courses.push(c);save('own',[...load('own',[]),c]);open.add(c.id);calc();
+  courses.push(c);save('own',[...load('own',[]),c]);data[c.id]={own:{name,lat:c.lat,lon:c.lon}};save('data',data);push(c.id);open.add(c.id);calc();
 });
 $('add').onclick=()=>{adding=!adding;$('add').textContent=adding?'Jetzt Standort auf der Karte antippen (hier abbrechen)':'+ Platz hinzufügen';if(adding)$('map').scrollIntoView()};
 $('pmin').oninput=$('pmax').oninput=render;
@@ -200,6 +228,7 @@ $('saveKey').onclick=()=>{
   courses.push(...load('own',[]));
   render();
   if(home)setHome(home[1],home[0]);
+  pull();
 })();
 </script>
 </body>

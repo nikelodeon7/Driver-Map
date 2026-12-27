@@ -83,7 +83,7 @@ let area,areaNo=0,adding=false;
 async function drawArea(){
   const no=++areaNo,max=+$('max').value;area?.remove();
   if(!home)return;
-  const style={color:'#d7263d',weight:1,fill:false,interactive:false};
+  const style={color:'#8e00c2',weight:3,fill:false,interactive:false};
   if(max>=90){area=L.circle([home[1],home[0]],{radius:200000,...style}).addTo(map);return}
   const key=load('key','');if(!key||max>60)return;
   try{const r=await fetch('https://api.heigit.org/openrouteservice/v2/isochrones/driving-car',{method:'POST',headers:{Authorization:key,'Content-Type':'application/json'},body:JSON.stringify({locations:[home],range:[max*60]})});
